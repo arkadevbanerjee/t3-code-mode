@@ -1,0 +1,9 @@
+{
+  "name": "t3-code-mode",
+  "version": "0.1.0",
+  "description": "Code Mode for T3 Code: one tool that runs a JavaScript script whose steps are Claude's own tool calls",
+  "author": {
+    "name": "Arkadev Banerjee"
+  },
+  "license": "MIT"
+}

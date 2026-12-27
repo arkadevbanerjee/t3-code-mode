@@ -1,0 +1,13 @@
+{
+  "name": "t3-code-mode",
+  "owner": {
+    "name": "Arkadev Banerjee"
+  },
+  "plugins": [
+    {
+      "name": "t3-code-mode",
+      "source": "./",
+      "description": "Code Mode for T3 Code"
+    }
+  ]
+}

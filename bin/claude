@@ -1,0 +1,12 @@
+#!/bin/bash
+# T3 Code's Claude binaryPath. Chats get a side channel into Claude's output stream, so that each step of a
+# Code Mode script shows as its own live row (see rows.pl). Everything else goes straight to Claude.
+REAL="$HOME/.local/bin/claude"
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+[[ " $* " == *" --output-format stream-json "* && "$CLAUDE_CODE_ENTRYPOINT" == t3-code ]] || exec "$REAL" "$@"
+# Without a working filter a chat would have no output at all, so then Claude runs plainly.
+perl -c "$HERE/rows.pl" 2>/dev/null && DIR=$(mktemp -d "${TMPDIR:-/tmp}/t3-rows.XXXXXX") && mkfifo -m 600 "$DIR/feed" || exec "$REAL" "$@"
+export T3_CODE_MODE_ROWS="$DIR/feed"
+# Claude keeps this process id, so T3 Code's stop signals and process tracking work as before.
+exec > >(exec perl "$HERE/rows.pl" "$DIR")
+exec "$REAL" "$@"
