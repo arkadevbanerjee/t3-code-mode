@@ -179,8 +179,19 @@ function rowOf({ op, args }: Call): Row | null {
   return { name: args.name, input: args.input }
 }
 
+// An open chat keeps these hooks while the runner on disk may change, so a call can arrive in a shape unknown here.
+// T3 Code fails the whole turn on a row with no name, so a call is checked before anything is shown or run.
+function isKnown({ op, args }: Call) {
+  if (op === 'list') return true
+  if (typeof args !== 'object' || args === null) return false
+  if (op === 'shell') return typeof args.command === 'string'
+  if (op === 'read' || op === 'exists' || op === 'prime') return typeof args.path === 'string'
+  return op === 'tool' && typeof args.name === 'string' && args.name !== '' && typeof args.input === 'object' && args.input !== null
+}
+
 async function answerWithRow($: EngineInterface, loop: Loop, message: Call, nth: number, description: string, toolUseId: string) {
   const { op } = message
+  if (!isKnown(message)) throw new Error(`This is not a call Code Mode knows (${String(op)}). If it was updated while this chat was open, call the tools directly here.`)
   const row = rowOf(message)
   if (row === null || nth > ROWS_PER_SCRIPT || (loop.agentId !== undefined && loop.parentId === undefined)) return answer($, loop, message, description)
   const id = `${toolUseId}_${nth}`

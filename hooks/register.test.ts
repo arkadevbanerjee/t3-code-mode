@@ -73,3 +73,44 @@ for (const decision of ['deny', 'allow'] as const) {
     expect(answer).toContain(decision === 'deny' ? 'Read refused: the rule' : ' text ')
   })
 }
+
+// An open chat keeps the hooks it started with, so a changed runner can send it calls it does not know.
+// T3 Code fails the whole turn on a row with no name, so such a call must end as an error in the script, with no row.
+for (const [what, call] of [
+  ['of an unknown kind', { op: 'newer', args: { path: '/a' } }],
+  ['with no tool name', { op: 'tool', args: { input: {} } }],
+  ['with no input', { op: 'tool', args: { name: 'Read', input: null } }],
+  ['with no command', { op: 'shell', args: {} }],
+  ['with no arguments', { op: 'read' }],
+] as const) {
+  test(`a call ${what} is refused and never shown as a row`, async ($, on) => {
+    const rows: unknown[] = []
+    const lines: string[] = []
+    let wake = () => {}
+    const say = (message: unknown) => { lines.push(JSON.stringify(message) + '\n'); wake() }
+    on('session.cwd', () => ({ value: '/' }))
+    on('session.id', () => ({ value: 'session' }) as never)
+    on('env.get', () => ({ value: '/bin' }))
+    mock.clock(on)
+    on('process.open', () => ({ value: { token: 'child' } }) as never)
+    on('process.close', () => ({ value: undefined }) as never)
+    on('process.send', (_, e) => {
+      const message = JSON.parse(e.text)
+      if (message.type) rows.push(message)
+      else if (message.run) say({ id: message.run.id, call: 1, ...call })
+      else say({ id: 1, done: { result: message.error ?? 'ran', logs: '', count: 1 } })
+      return { value: undefined } as never
+    })
+    on('process.read', async () => {
+      while (lines.length === 0) await new Promise<void>(resolve => { wake = resolve })
+      return { value: { stream: 'stdout', text: lines.shift()! } } as never
+    })
+    on('tool.check', () => ({ decision: 'allow' }))
+    on('agent.call', () => ({ value: { result: { stdout: 'x', stderr: '', interrupted: false } } }) as never)
+
+    const answer = JSON.stringify(await $.tool.call({ tool: TOOL, code: 'x', description: 'x' } as never))
+
+    expect(answer).toContain('not a call Code Mode knows')
+    expect(rows).toEqual([])
+  })
+}
