@@ -121,4 +121,4 @@ versions and that `Read` rules did not cover `file()`.
 `runner/acorn.mjs` is acorn 8.15.0 (MIT, see acorn.LICENSE).
 
 After a Claude Code or Node update: `claude plugin test <this folder>`, then ask a new T3 chat to run
-`await $\`date\`.text()` as a script and look for the `date` row.
+``await $`date`.text()`` as a script and look for the `date` row.
