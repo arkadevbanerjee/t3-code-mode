@@ -5,6 +5,66 @@ Code Mode for T3 Code. Claude Code gives its own Code Mode only to terminal and 
 the script is one of Claude's own tool calls. The idea comes from
 [this T3 Code discussion](https://github.com/pingdotgg/t3code/discussions/36284).
 
+![Side by side replay at real speed: the plugin finishes in 9.9 seconds, one call at a time takes 43.9 seconds](media/replay.gif)
+
+This is a replay of real run logs at real speed ([video](media/replay.mp4)). When each step depends on the one before it, the
+script does **21 tool calls in 3 trips to the model instead of 21 trips**. That was 4.4 times faster with 9 times fewer input tokens,
+and every answer was right on both sides.
+
+## Is it always this fast?
+
+No. It depends on the job:
+
+| Job | Time | Input tokens |
+|---|---|---|
+| Follow 20 linked pages with a tool, no shell | 4.4 times faster | 9.2 times fewer |
+| Find 12 functions in 33,389 files | 16% faster, but the runs overlap | 15% fewer, but the runs overlap |
+| Edit many files (older version of the plugin) | 37% slower | 10% more |
+
+![Bar chart of both new jobs, with and without the plugin](media/results.svg)
+
+Middle of 5 runs on each side. The first two jobs used Claude Sonnet 5.6; the third is from
+[an earlier test](https://github.com/pingdotgg/t3code/discussions/36284#discussioncomment-20801488), where tokens were counted for the
+whole job. The prompts, every run, and the scorer are in [bench](bench/README.md), so you can repeat the first two.
+
+**Good for:** paging through lists, chains of MCP calls, many small lookups, large output that needs filtering.
+**Not worth it for:** one command, a search that one shell line can do, bulk edits.
+
+## What a script looks like
+
+Follow a list to its end. Only the total goes back to Claude:
+
+```js
+let cursor, open = 0
+do {
+  const page = await tools.mcp__tracker__list_issues({ cursor })
+  open += page.issues.filter((issue) => issue.state === 'open').length
+  cursor = page.nextCursor
+} while (cursor)
+open
+```
+
+Run independent steps together:
+
+```js
+const [status, tests, pkg] = await Promise.all([
+  $`git status --short`.about('Show changed files').lines(),
+  $`npm test`.about('Run the tests').nothrow().text(),
+  file('package.json').json(),
+])
+;({ changed: status.length, version: pkg.version, tests: tests.slice(-500) })
+```
+
+Find, change and check in one go:
+
+```js
+const files = await $`rg -l oldName src`.about('Find files that use the old name').lines()
+for (const path of files) await edit(path, 'oldName', 'newName', { all: true })
+await $`npx tsc --noEmit`.about('Check the types').nothrow().text()
+```
+
+(`mcp__tracker__list_issues` is a made-up tool; use the ones you have.)
+
 ## Install
 
 Needs macOS or Linux, Node 25 or newer, Perl, and Claude Code at `~/.local/bin/claude`. If your usual `node` is older, put a
@@ -18,6 +78,15 @@ New T3 Code chats then have the tool. To see each step of a script as its own ro
 T3 Code's Claude `binaryPath` to the full path of `bin/claude` in the clone.
 
 ## How it works
+
+```mermaid
+flowchart LR
+  C[Claude] -- one script --> R[Runner<br/>no files, no network]
+  R -- each step --> G[Your rules, hooks<br/>and approvals]
+  G --> T[Real tool]
+  T -- result --> R
+  R -- only the final answer --> C
+```
 
 - Adds the tool only when the session was started by
   T3 Code and Claude Code offers no `REPL` tool of its own.
@@ -37,10 +106,17 @@ T3 Code's Claude `binaryPath` to the full path of `bin/claude` in the clone.
 - A row reads as plain words when it has some: the script's row takes the script's `description` (`rows.pl` puts it where
   T3 Code would show "Run"), and a command's row takes what the script gave in `.about('...')`, else the command.
 - Changing `binaryPath` in `~/.t3/userdata/settings.json` ends every live Claude chat process, so do it when none runs.
+- A script stops after 1,000 calls or 10 minutes. When a command in it fails quietly behind `.nothrow()`, the result says so.
 - Works in the main conversation and in helper agents. Each has its own runner, so its own variables, and a helper's rows
   show under its Agent call.
 - To turn it off, uninstall the plugin and take `binaryPath` out of T3 Code's settings.
 - For work on the plugin itself, name the clone in `CLAUDE_CODE_PLUGIN_DIRS` instead of installing it.
+
+## Help make it better
+
+Issues and pull requests are welcome, most of all security findings and benchmark runs on your own work, including ones where the
+plugin loses. Thanks to [@TinBane](https://github.com/TinBane), whose review found that scripts could reach the network on older Node
+versions and that `Read` rules did not cover `file()`.
 
 `runner/acorn.mjs` is acorn 8.15.0 (MIT, see acorn.LICENSE).
 

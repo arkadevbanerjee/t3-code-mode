@@ -75,6 +75,7 @@ async function format(value) {
   return parts.join('\n')
 }
 
+const CALLS_PER_SCRIPT = 1000
 const waiting = new Map()
 let calls = 0
 let run
@@ -82,12 +83,22 @@ let run
 function ask(op, args) {
   const owner = run
   if (!owner) return Promise.reject(new Error('This script has ended, so it can make no more calls.'))
+  if (owner.count >= CALLS_PER_SCRIPT) {
+    // Ends the script itself, since a caught error would let a runaway loop go on.
+    owner.stop(new Error(`Stopped after ${CALLS_PER_SCRIPT} calls. Do this with one command instead, such as rg -n -e name1 -e name2 dir, and sort the lines out here.`))
+    return new Promise(() => {})
+  }
   const call = ++calls
   owner.count++
   return new Promise((resolve, reject) => {
     waiting.set(call, { resolve, reject })
     send({ id: owner.id, call, op, args })
   })
+}
+
+const NOTES = 5
+function note(text) {
+  if (run && ++run.notes <= NOTES) run.logs.push(`[failed] ${text}`)
 }
 
 class ShellError extends Error {
@@ -135,6 +146,8 @@ class Shell {
   #start() {
     this.#started ??= ask('shell', { command: this.#command, ...this.#options }).then(out => {
       if (this.#isThrowing && (out.error || (out.exitCode !== 0 && out.exitCode !== null && !out.note))) throw new ShellError(out)
+      // An empty answer from a broken command looks like "nothing found", so the script's result says that it broke.
+      if (!this.#isThrowing && (out.error || out.exitCode > 1)) note(`${this.#command.slice(0, 120)}: ${cut(String(out.error || `exit code ${out.exitCode}\n${out.stdout || out.stderr || ''}`).trim(), 300)}`)
       return new ShellOutput(this.#isThrowing || !out.running ? out : { ...out, isSoft: true })
     })
     return this.#started
@@ -246,12 +259,14 @@ const context = vm.createContext({})
 context.self = context
 
 async function evaluate({ id, code, cwd, home }) {
-  run = { id, cwd, home, logs: [], count: 0 }
+  run = { id, cwd, home, logs: [], count: 0, notes: 0 }
+  const stopped = new Promise((_, reject) => { run.stop = reject })
+  stopped.catch(() => {})
   // Put back each time: a script may have reused a helper's name for a variable.
   Object.assign(context, helpers)
   const done = {}
   try {
-    done.result = await format(await vm.runInContext(compile(code), context, { filename: 'script.js', timeout: 30_000 }))
+    done.result = await format(await Promise.race([vm.runInContext(compile(code), context, { filename: 'script.js', timeout: 30_000 }), stopped]))
   } catch (error) {
     done.error = cut(String(error?.message ? `${error.name ?? 'Error'}: ${error.message}` : error), 8000)
   }
