@@ -13,7 +13,7 @@ const send = message => process.stdout.write(JSON.stringify(message) + '\n')
 // Top-level names must outlive a script, so declarations become assignments to globals, and the
 // last expression becomes the script's value.
 export function compile(code) {
-  const options = { ecmaVersion: 'latest', allowAwaitOutsideFunction: true }
+  const options = { ecmaVersion: 'latest', allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true }
   const tokens = []
   let { body } = parse(code, { ...options, onToken: tokens })
   // `tools.mcp__my-server__x` reads as a subtraction, so a tool name with dashes becomes a quoted key.

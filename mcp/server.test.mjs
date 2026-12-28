@@ -114,3 +114,8 @@ test('a cancelled script stops, and the next one runs', async () => {
   assert.match((await slow).content[0].text, /was stopped/)
   assert.match(await textOf('1 + 1'), /2\n/)
 })
+
+test('a script may use return, and a tool name without its server when only one tool has it', async () => {
+  assert.equal(await textOf('return (await tools.time()).hour'), '7\n(1 calls in this script)')
+  assert.match(await textOf('await tools.list_orders({})'), /There is no tool list_orders/)
+})

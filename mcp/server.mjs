@@ -152,7 +152,9 @@ const ready = Promise.all(servers.map(([name, entry]) =>
   within(connect(name, entry), CONNECT_LIMIT_MS, 'connecting').catch(error => troubles.push(`${name}: ${error.message}`))))
 
 async function callTool(name, input) {
-  const found = tools.get(name)
+  // Agents often leave out the server's part of the name; that is fine while only one tool can be meant.
+  const sameName = tools.has(name) ? [] : [...tools.values()].filter(({ tool }) => tool.name === name)
+  const found = tools.get(name) ?? (sameName.length === 1 ? sameName[0] : undefined)
   if (!found) throw new Error(`There is no tool ${name}. Find names with searchTools('words').`)
   if (!found.isAllowed) throw new Error(`${name} is not marked read-only, so scripts may not call it. The user can add "${found.tool.name}" to this server's "allow" list in the config.`)
   const { content = [], structuredContent, isError } = await found.link.request('tools/call', { name: found.tool.name, arguments: input })
@@ -235,7 +237,7 @@ function description() {
   return `Runs a JavaScript script that calls MCP tools. Use it instead of calling such tools one by one whenever a job needs two or more calls: paging through a list, looking up many items, or filtering a large answer. The calls inside a script cost no extra turns, and only what the script returns comes back to you.
 
 tools.NAME(input) calls a tool and gives its answer, already parsed when it is JSON; it throws on failure. await searchTools('words') finds tools with their input schema. Run independent calls together: await Promise.all(items.map(item => tools.NAME({...}))). In a loop, await only when a step needs the one before it.
-The last expression is the result, plus anything passed to log(). Each part is cut at 30,000 characters. Top-level await works, and variables stay for the next script. preview(value, n) shortens a value. There is no shell, file, network, import or require.
+The last expression, or what the script returns, is the result, plus anything passed to log(). Each part is cut at 30,000 characters. Top-level await works, and variables stay for the next script. preview(value, n) shortens a value. There is no shell, file, network, import or require.
 
 Example, a list to its end:
 let cursor, open = 0
