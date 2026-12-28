@@ -35,6 +35,42 @@ parameter, how many files mention it, and what it returns. Any search tool is al
 This is close to a tie. Claude can put the whole search into one shell command without the plugin. The machine was also busy with
 other work, so search times moved a lot. "What it returns" was not scored.
 
+## Other agents, with the MCP server
+
+The same 20 pages, now behind a real MCP server ([orders-mcp.mjs](orders-mcp.mjs)) with one tool that returns a page. Five runs on each side
+on a Mac, 28 December 2026. Every run is in [agents-results.json](agents-results.json).
+
+| Antigravity 1.6.3, Gemini 4 Hydrogen (medium) | With the server | Without |
+|---|---|---|
+| Time, seconds | 33.6 (30.1 to 34.6) | 116.9 (106.8 to 133.9) |
+| Input tokens, thousands | 131 (111 to 132) | 674 (637 to 687) |
+| Output tokens | 1715 (1418 to 2337) | 14323 (12366 to 17028) |
+| Right answers | 5 of 5 | 5 of 5 |
+
+"With" is the current version, run after the others. An earlier version, run in turns with "without", took 34.7 seconds. In one run
+without the server, Antigravity first tried a workflow script of its own, which could not call the MCP tool.
+
+| Codex 0.179.0, GPT-6 Luna (medium) | With the server (earlier version) | Without |
+|---|---|---|
+| Time, seconds | 13.8 (12.7 to 14.2) | 16.1 (10.9 to 26.8) |
+| Input tokens, thousands | 89 (62 to 91) | 97 (46 to 241) |
+| Right answers | 5 of 5 | 2 of 5 |
+
+Codex already runs scripts by itself. Its two right runs without the server were faster and used about half the tokens. In the three wrong
+ones it stopped before the last page. Five runs are too few to say that the server makes Codex more accurate.
+
+OpenCode has scripts of its own too. One run in T3 Code, with the server added as in Settings → Tools, gave the right answer.
+
+To repeat it, make the pages as shown below, then list either `orders-mcp.mjs` (its argument is the pages folder) or
+[the server](../mcp/README.md) in the agent.
+
+```
+An MCP server here gives a long list of orders, one page per call, through a tool named list_orders. It is either offered to you directly or callable from scripts through a tool named run. Each page gives the cursor of the next one in "next"; the last one has null.
+Go through all pages and report, over the orders with status "failed": how many there are, the sum of their amount, and how many there are per city.
+Do not read any files and do not run shell commands.
+Answer with one JSON object only: {"failed":0,"amount":0,"Agra":0,"Bhopal":0,"Kanpur":0,"Meerut":0,"Rohtak":0,"Sagar":0}
+```
+
 ## What went wrong first
 
 Two earlier tries on the second job used Haiku 5.5 and are not in the tables. In one, the script waited for each search in turn and

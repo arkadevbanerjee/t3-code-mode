@@ -1,6 +1,19 @@
 # t3-code-mode
 
-Code Mode for T3 Code. Claude Code gives its own Code Mode only to terminal and SDK sessions and refuses T3 Code
+Code Mode for T3 Code: the agent writes one script instead of making many tool calls one by one. There are two ways in:
+
+| Your agent | What to use | Scripts can call |
+|---|---|---|
+| Claude Code | The plugin, on this page | Every tool Claude has, under your own rules |
+| Antigravity, and other agents that take MCP servers | [The MCP server](mcp/README.md) | Your MCP servers, read-only tools by default |
+| Codex, OpenCode 2 | Probably neither: they already run scripts | |
+
+On a list of 20 pages, Claude was 4.4 times faster with the plugin, and Antigravity 3.5 times faster with the MCP server. Kiro, Copilot and
+Cursor are not tested yet, so [reports are welcome](https://github.com/arkadevbanerjee/t3-code-mode/issues).
+
+## The Claude plugin
+
+Claude Code gives its own Code Mode only to terminal and SDK sessions and refuses T3 Code
 ([anthropics/claude-code#109679](https://github.com/anthropics/claude-code/issues/109679)). This plugin adds one tool, `run`: Claude writes a JavaScript script, and each step of
 the script is one of Claude's own tool calls. The idea comes from
 [this T3 Code discussion](https://github.com/pingdotgg/t3code/discussions/36284).
@@ -65,7 +78,7 @@ await $`npx tsc --noEmit`.about('Check the types').nothrow().text()
 
 (`mcp__tracker__list_issues` is a made-up tool; use the ones you have.)
 
-## Install
+## Install the Claude plugin
 
 Needs macOS or Linux, Node 25 or newer, Perl, and Claude Code at `~/.local/bin/claude`. If your usual `node` is older, put a
 newer one on PATH as `t3-code-mode-node`. With neither, the tool is not added.
@@ -77,7 +90,7 @@ claude plugin install t3-code-mode --marketplace arkadevbanerjee/t3-code-mode
 New T3 Code chats then have the tool. To see each step of a script as its own row, also clone this repository and set
 T3 Code's Claude `binaryPath` to the full path of `bin/claude` in the clone.
 
-## How it works
+## How the Claude plugin works
 
 ```mermaid
 flowchart LR
