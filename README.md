@@ -7,7 +7,8 @@ the script is one of Claude's own tool calls. The idea comes from
 
 ## Install
 
-Needs macOS or Linux, Node, Perl, and Claude Code at `~/.local/bin/claude`.
+Needs macOS or Linux, Node 25 or newer, Perl, and Claude Code at `~/.local/bin/claude`. If your usual `node` is older, put a
+newer one on PATH as `t3-code-mode-node`. With neither, the tool is not added.
 
 ```
 claude plugin install t3-code-mode --marketplace arkadevbanerjee/t3-code-mode
@@ -23,8 +24,12 @@ T3 Code's Claude `binaryPath` to the full path of `bin/claude` in the clone.
 - Adds a short system prompt section that makes scripts the default way of working.
 - Every call goes through `$.agent.call` in `guarded()`, so it meets the rules, hooks, approval dialog and tool list of the
   conversation that made it. `$.tool.call` skips deny rules, so never use it.
-- `runner/runner.mjs` runs the scripts in `node --permission` with an empty environment, started by its real path because
-  Node's read limit refuses links: no files, processes or network.
+- `runner/sandbox.mjs` runs the scripts in `node --permission` with an empty environment, started by its real path because
+  Node's read limit refuses links: no files outside its own folder, no processes, no network. Node blocks the network only
+  from version 25 on, so an older one is never used.
+- `node:vm` keeps a script's variables, and is not a security boundary: a script can reach the runner's own process. So
+  `register.ts` trusts nothing the runner says about a call. It makes each row from the call it really runs, and checks
+  `file()` reads, which run as `cat`, against your `Read` deny rules first.
 - Every step of a script shows in the chat as its own live row, like a call Claude makes directly. T3 Code draws only what
   Claude's output stream announces, and script steps are not announced, so `bin/claude` (T3 Code's `binaryPath` for
   Claude) runs Claude with `bin/rows.pl` on its output, and `register.ts` sends each step's start and end there. Without

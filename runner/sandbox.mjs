@@ -1,6 +1,7 @@
-// Runs the model's scripts. Started by hooks/register.ts under `node --permission` with an empty
-// environment: this process can read only its own folder and can start nothing. Every effect a
-// script has is a request to the hooks module, which checks it against the session's rules.
+// Runs the model's scripts. Started by hooks/register.ts under `node --permission` (Node 25 or newer) with an
+// empty environment: this process can read only its own folder, start nothing and reach no network. That is the
+// boundary; `node:vm` is not one, and a script can get out of it into this process. So the hooks module trusts
+// nothing from here: every effect is a request to it, which it checks against the session's rules and shows.
 import vm from 'node:vm'
 import path from 'node:path'
 import { inspect } from 'node:util'
@@ -78,15 +79,14 @@ const waiting = new Map()
 let calls = 0
 let run
 
-// `row` is how T3 Code shows the call: left out, as it runs; null, not at all (a helper's own bookkeeping).
-function ask(op, args, row) {
+function ask(op, args) {
   const owner = run
   if (!owner) return Promise.reject(new Error('This script has ended, so it can make no more calls.'))
   const call = ++calls
   owner.count++
   return new Promise((resolve, reject) => {
     waiting.set(call, { resolve, reject })
-    send({ id: owner.id, call, nth: owner.count, op, args, row })
+    send({ id: owner.id, call, op, args })
   })
 }
 
@@ -127,15 +127,13 @@ class Shell {
   #options = {}
   #isThrowing = true
   #started
-  #row
-  constructor(command, timeout, row) {
+  constructor(command, timeout) {
     this.#command = command
-    this.#row = row
     if (timeout) this.#options.timeout = timeout
     queueMicrotask(() => this.#start().catch(() => {}))
   }
   #start() {
-    this.#started ??= ask('shell', { command: this.#command, ...this.#options }, this.#row).then(out => {
+    this.#started ??= ask('shell', { command: this.#command, ...this.#options }).then(out => {
       if (this.#isThrowing && (out.error || (out.exitCode !== 0 && out.exitCode !== null && !out.note))) throw new ShellError(out)
       return new ShellOutput(this.#isThrowing || !out.running ? out : { ...out, isSoft: true })
     })
@@ -168,18 +166,17 @@ $.escape = quote
 $.ShellError = ShellError
 
 const resolvePath = p => path.resolve(run?.cwd ?? '/', String(p).replace(/^~(?=\/|$)/, run?.home ?? '~'))
-const tool = (name, input = {}, row) => ask('tool', { name, input }, row)
+const tool = (name, input = {}) => ask('tool', { name, input })
 
 const file = p => {
   const full = resolvePath(p)
-  // The shell tool trims blank edges, so a mark on each side keeps the file's own.
-  const text = async () => (await new Shell(`printf x && cat -- ${quote(full)} && printf x`, undefined, { name: 'Read', input: { file_path: full }, isMarked: true }).text()).slice(1, -1)
+  const text = () => ask('read', { path: full })
   return {
     name: full,
     text,
     json: async () => JSON.parse(await text()),
     lines: async () => (await text()).split('\n'),
-    exists: async () => (await new Shell(`test -e ${quote(full)}`, undefined, null).nothrow()).exitCode === 0,
+    exists: () => ask('exists', { path: full }),
     slice: async (offset = 1, limit = 200) => (await text()).split('\n').slice(offset - 1, offset - 1 + limit).join('\n'),
   }
 }
@@ -200,7 +197,7 @@ async function edit(p, old, next, options) {
       text = text.split(from).join(to)
       replacements += found
     }
-    await tool('Read', { file_path: full, limit: 1 }, null)
+    await ask('prime', { path: full })
     for (const [from, to] of pairs) await tool('Edit', { file_path: full, old_string: from, new_string: to, replace_all: all })
     return { ok: true, replacements }
   } catch (error) {
@@ -211,7 +208,7 @@ async function edit(p, old, next, options) {
 
 async function write(p, content) {
   const full = resolvePath(p)
-  if (await file(full).exists()) await tool('Read', { file_path: full, limit: 1 }, null)
+  if (await file(full).exists()) await ask('prime', { path: full })
   await tool('Write', { file_path: full, content })
   return Buffer.byteLength(content)
 }

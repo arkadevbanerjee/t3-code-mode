@@ -32,8 +32,8 @@ const PROMPT = `# Code Mode
 This session works in Code Mode. ${TOOL} is your default tool for finding, reading, running and editing: write a script with it instead of calling Bash, Read, Edit, Write, Grep or Glob, or a chain of shell commands. This holds over any other advice on which tool to prefer. Do as much of the job as you can in each script: gather, filter, act and check, with independent steps in Promise.all.
 Call a tool directly only for one lone step, for what its description says a script cannot do (images and PDFs, background commands and long waits, subagents, questions to the user), or when a script reports that the runner stopped twice in a row.`
 
-type Row = { name: string; input: Record<string, unknown>; isMarked?: boolean }
-type Call = { id: number; call: number; nth: number; op: 'shell' | 'tool' | 'list'; args: Record<string, any>; row?: Row | null }
+type Row = { name: string; input: Record<string, unknown> }
+type Call = { id: number; call: number; op: 'shell' | 'tool' | 'list' | 'read' | 'exists' | 'prime'; args: Record<string, any> }
 type Done = { result?: string; error?: string; logs: string; count: number }
 type Child = Awaited<ReturnType<ProcessChildren['open']>>['token']
 
@@ -93,8 +93,25 @@ async function shell($: EngineInterface, loop: Loop, { command, cwd, env, timeou
   return { stdout, stderr: r.stderr ?? '', exitCode: note ? 1 : 0, ...(note ? { note } : {}) }
 }
 
+// Runs as a shell command, since the Read tool cuts long files, so the Read rules are checked here first.
+async function read($: EngineInterface, loop: Loop, path: string, description: string) {
+  const { decision, reason } = await $.tool.check({ tool: 'Read', input: { file_path: path } })
+  if (decision === 'deny') throw new Error(`Read refused: ${reason ?? decision}`)
+  // The shell tool trims blank edges, so a mark on each side keeps the file's own.
+  const ran: Record<string, any> = await shell($, loop, { command: `printf x && cat -- ${quote(path)} && printf x` }, description)
+  if (ran.error || ran.running || ran.exitCode !== 0) throw new Error(ran.error ?? (ran.running ? `Reading ${path} took too long.` : `Command failed with exit code ${ran.exitCode}\n${ran.stdout}`))
+  return ran.stdout.slice(1, -1) as string
+}
+
 async function answer($: EngineInterface, loop: Loop, { op, args }: Call, description: string, onRecord?: (record: unknown) => void) {
   if (op === 'shell') return shell($, loop, args, description)
+  if (op === 'read') return read($, loop, String(args.path), description)
+  if (op === 'exists') return (await shell($, loop, { command: `test -e ${quote(String(args.path))}` }, description)).exitCode === 0
+  if (op === 'prime') {
+    // Claude Code edits only a file it has read. The script gets nothing back from this.
+    await guarded($, loop, 'Read', { file_path: String(args.path), limit: 1 })
+    return null
+  }
   if (op === 'list') {
     return (await $.tool.list()).filter(t => t.name !== TOOL).map(t => ({ name: t.name, description: t.description.slice(0, 600) }))
   }
@@ -154,18 +171,26 @@ const rowText = (op: Call['op'], value: any) =>
     ? { text: [value.error, value.exitCode ? `Exit code ${value.exitCode}` : '', value.stdout, value.stderr].filter(Boolean).join('\n'), isError: Boolean(value.error || (value.exitCode && !value.note)) }
     : { text: typeof value === 'string' ? value : JSON.stringify(value, null, 1) ?? '', isError: false }
 
-async function answerWithRow($: EngineInterface, loop: Loop, message: Call, description: string, toolUseId: string) {
-  const { op, args } = message
-  const row: Row | null = message.row !== undefined ? message.row : op === 'shell' ? { name: 'Bash', input: { command: args.command, ...(args.about ? { description: args.about } : {}) } } : { name: args.name, input: args.input }
-  if (op === 'list' || row === null || message.nth > ROWS_PER_SCRIPT || (loop.agentId !== undefined && loop.parentId === undefined)) return answer($, loop, message, description)
-  const id = `${toolUseId}_${message.call}`
+// Made here from the call itself: what the runner says about a call is not trusted. The helpers' own bookkeeping gets none.
+function rowOf({ op, args }: Call): Row | null {
+  if (op === 'list' || op === 'exists' || op === 'prime') return null
+  if (op === 'read') return { name: 'Read', input: { file_path: args.path } }
+  if (op === 'shell') return { name: 'Bash', input: { command: args.command, ...(args.about ? { description: args.about } : {}) } }
+  return { name: args.name, input: args.input }
+}
+
+async function answerWithRow($: EngineInterface, loop: Loop, message: Call, nth: number, description: string, toolUseId: string) {
+  const { op } = message
+  const row = rowOf(message)
+  if (row === null || nth > ROWS_PER_SCRIPT || (loop.agentId !== undefined && loop.parentId === undefined)) return answer($, loop, message, description)
+  const id = `${toolUseId}_${nth}`
   // High numbers, since Claude's own reply may still be counting its blocks from zero.
-  void openRow($, loop, id, 10_000 + message.call, row)
+  void openRow($, loop, id, 10_000 + nth, row)
   try {
     let record: unknown
     const value = await answer($, loop, message, description, r => { record = r })
     const { text, isError } = rowText(op, value)
-    void closeRow($, loop, id, row.isMarked && !isError ? text.slice(1, -1) : text, isError, record)
+    void closeRow($, loop, id, text, isError, record)
     return value
   } catch (error) {
     void closeRow($, loop, id, String((error as Error)?.message ?? error), true)
@@ -173,8 +198,10 @@ async function answerWithRow($: EngineInterface, loop: Loop, message: Call, desc
   }
 }
 
+// `node --permission` is what holds a script in, and it blocks the network only from Node 25 on. An older Node is never used.
+const FIND_NODE = 'for n in node t3-code-mode-node; do v=$("$n" -p "parseInt(process.versions.node)" 2>/dev/null) && [ "$v" -ge 25 ] && break; n=; done; [ -n "$n" ] || { echo "Code Mode needs Node 25 or newer, as node or t3-code-mode-node on PATH." >&2; exit 1; }; '
 // Node's read limit refuses a path that goes through a link, so the real folder is found first.
-const LAUNCH = 'd=$(cd "$1" && pwd -P) && exec /usr/bin/env -i PATH="$2" node --permission "--allow-fs-read=$d/*" "$d/runner.mjs"'
+const LAUNCH = FIND_NODE + 'd=$(cd "$1" && pwd -P) && exec /usr/bin/env -i PATH="$2" "$n" --permission "--allow-fs-read=$d/*" "$d/sandbox.mjs"'
 
 async function start($: EngineInterface, loop: Loop): Promise<Child> {
   const { token } = await $.process.open({
@@ -190,6 +217,7 @@ async function runScript($: EngineInterface, loop: Loop, code: string, descripti
   const token = loop.child ?? (await start($, loop))
   const id = ++loop.lastId
   let ended = ''
+  let calls = 0
   let stderr = ''
   const stop = (why: string) => {
     ended ||= why
@@ -226,7 +254,7 @@ async function runScript($: EngineInterface, loop: Loop, code: string, descripti
           if (isNew && loop.lastId > 1) message.done.logs = `(new script runner: variables from earlier scripts are gone)\n${message.done.logs}`
           return message.done
         }
-        void answerWithRow($, loop, message, description, toolUseId).then(
+        void answerWithRow($, loop, message, ++calls, description, toolUseId).then(
           value => enqueue({ reply: message.call, value }),
           error => enqueue({ reply: message.call, error: String(error?.message ?? error) }),
         )
@@ -249,6 +277,8 @@ export const register: Register = on => {
     if ((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) !== 't3-code') return started
     // Once Claude Code offers its own Code Mode here, this steps aside.
     if ((await $.tool.list()).some(t => t.name === 'REPL')) return started
+    // No tool at all is better than one whose scripts could reach the network.
+    if ((await $.process.run(['/bin/sh', '-c', FIND_NODE])).exitCode !== 0) return started
     await $.tool.register({
       name: 'run',
       title: 'Code',

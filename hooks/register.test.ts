@@ -39,3 +39,37 @@ for (const [who, ran] of [['the main conversation', true], ['a helper agent', tr
     expect(JSON.stringify(answer)).toContain(ran ? 'today' : 'the rule')
   })
 }
+
+for (const decision of ['deny', 'allow'] as const) {
+  test(`file().text() on a path the Read rules ${decision}`, async ($, on) => {
+    const commands: string[] = []
+    const lines: string[] = []
+    let wake = () => {}
+    const say = (message: unknown) => { lines.push(JSON.stringify(message) + '\n'); wake() }
+    on('session.cwd', () => ({ value: '/' }))
+    on('env.get', () => ({ value: '/bin' }))
+    mock.clock(on)
+    on('process.open', () => ({ value: { token: 'child' } }) as never)
+    on('process.close', () => ({ value: undefined }) as never)
+    on('process.send', (_, e) => {
+      const message = JSON.parse(e.text)
+      if (message.run) say({ id: message.run.id, call: 1, op: 'read', args: { path: '/secret' } })
+      else say({ id: 1, done: { result: message.error ?? message.value, logs: '', count: 1 } })
+      return { value: undefined } as never
+    })
+    on('process.read', async () => {
+      while (lines.length === 0) await new Promise<void>(resolve => { wake = resolve })
+      return { value: { stream: 'stdout', text: lines.shift()! } } as never
+    })
+    on('tool.check', (_, e) => ({ decision: e.tool === 'Read' ? decision : 'allow', reason: 'the rule' }) as never)
+    on('agent.call', (_, e) => {
+      commands.push((e.input as { command: string }).command)
+      return { value: { result: { stdout: 'x\n text \nx', stderr: '', interrupted: false } } } as never
+    })
+
+    const answer = JSON.stringify(await $.tool.call({ tool: TOOL, code: 'x', description: 'x' } as never))
+
+    expect(commands.length).toEqual(decision === 'deny' ? 0 : 1)
+    expect(answer).toContain(decision === 'deny' ? 'Read refused: the rule' : ' text ')
+  })
+}
